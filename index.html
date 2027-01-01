@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Tatnacht</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#2b1236">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tatnacht">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="symbol-180.png">
+<link rel="icon" href="symbol-192.png">
+<style>
+*{box-sizing:border-box}html{background:#2b1236}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px 18px;background:#2b1236;color:#fff3e4;font:18px/1.45 system-ui,sans-serif}
+main{width:100%;max-width:420px}img{display:block;width:96px;height:96px;border-radius:22px;margin:0 auto 14px}h1{margin:0 0 18px;font:400 34px/1.1 Georgia,serif;text-align:center;color:#ffe3b0}
+p{margin:0 0 14px}ol{margin:0 0 20px;padding-left:24px}li{margin:0 0 9px}b{color:#ffd98a}
+input{display:block;width:100%;height:54px;margin:0 0 12px;padding:0 14px;border:2px solid #7d5a8c;border-radius:14px;background:#1d0c2a;color:#fff3e4;font:18px ui-monospace,monospace}
+button{display:block;width:100%;min-height:54px;margin:0 0 10px;border:0;border-radius:14px;background:#ff5f52;color:#2a0f18;font:700 18px system-ui,sans-serif}button.still{background:#47205a;color:#fff3e4}
+input:focus-visible,button:focus-visible{outline:3px solid #ffd98a;outline-offset:2px}#fehler{color:#ffb3a8;min-height:1.45em}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <img src="symbol-192.png" alt=""><h1>Tatnacht</h1>
+  <p id="warten" role="status" style="text-align:center">Wird geladen …</p>
+  <form id="frage" hidden><p>Gib einmal den Key ein, den du bekommen hast.</p><input id="key" aria-label="Key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="abcd-efgh-…"><p id="fehler" role="alert"></p><button>Los geht’s</button></form>
+  <div id="heim" hidden><p>Leg dir Tatnacht zuerst auf den <span id="wohin">Home-Bildschirm</span>. Nur dort bleibt dein Spielstand sicher.</p><ol id="schritte"></ol><button id="einbauen" hidden>Installieren</button><button id="trotzdem" class="still">Hier im Browser spielen</button></div>
+</main>
+<script>
+// Startseite: holt das verschlüsselte Spiel, entschlüsselt es mit dem Key und startet es.
+// Der Key steht im Link hinter # (das wird nie an einen Server geschickt) und bleibt auf dem Handy gespeichert.
+{
+  const $ = (i) => document.getElementById(i), SPEICHER = 'tatnacht-daten', KEY = 'tatnacht-key';
+  const merk = { hol: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, setz: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+  const putz = (t) => (t || '').toLowerCase().replace(/[^a-z0-9]/g, ''), schoen = (k) => k.match(/.{1,4}/g).join('-');
+  const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1), android = /Android/.test(navigator.userAgent);
+  const alsApp = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+  const zeig = (id) => ['warten', 'frage', 'heim'].forEach((x) => ($(x).hidden = x !== id));
+  let einbau = null;
+  // Android installiert über ein Manifest. Auf dem iPhone darf es keins geben: Ohne merkt sich das Symbol den ganzen Link samt Key.
+  if (android) { const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'app.webmanifest'; document.head.append(l); addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); einbau = e; $('einbauen').hidden = false; $('schritte').hidden = true; }); }
+
+  const mitFrist = (p, ms) => Promise.race([p, new Promise((_, n) => setTimeout(() => n(new Error('Frist')), ms))]);
+  async function auf(daten, key) {
+    const b = new Uint8Array(daten), roh = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), 'PBKDF2', false, ['deriveKey']);
+    const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b.slice(0, 16), iterations: 200000 }, roh, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(16, 28) }, k, b.slice(28)));
+  }
+  // Neueste Fassung, ohne Netz die zuletzt geladene
+  async function lade() {
+    const c = window.caches ? await caches.open(SPEICHER).catch(() => null) : null, alt = c && (await c.match('./spiel')), v0 = alt && alt.headers.get('x-fassung');
+    let v = null; try { v = (await (await mitFrist(fetch('stand.json', { cache: 'no-store' }), alt ? 3000 : 20000)).json()).v; } catch (e) { if (!alt) throw e; }
+    if (v && v !== v0) try {
+      const r = await mitFrist(fetch(`spiel-${v}.bin`), alt ? 15000 : 90000); if (!r.ok) throw new Error(r.status);
+      const d = await r.arrayBuffer(); if (c) await c.put('./spiel', new Response(d.slice(0), { headers: { 'x-fassung': v } })).catch(() => {}); return { d, v };
+    } catch (e) { if (!alt) throw e; }
+    return { d: await alt.arrayBuffer(), v: v0 };
+  }
+  // Läuft im Spiel weiter: Auf der Startseite wird beim Zurückkommen nach einer neuen Fassung gesehen
+  const wache = (v) => `<script>{let z=Date.now();document.addEventListener('visibilitychange',async()=>{if(document.hidden||Date.now()-z<6e5||document.getElementById('start').hidden||!document.getElementById('blatt').hidden)return;z=Date.now();try{const n=(await(await fetch('stand.json',{cache:'no-store'})).json()).v;if(n&&n!==${JSON.stringify(v)})location.reload()}catch(e){}})}<\/script>`;
+  async function los(key, vonHand) {
+    zeig('warten');
+    let p; try { p = await lade(); } catch (e) { $('warten').textContent = 'Das Spiel lädt gerade nicht. Prüf deine Verbindung und öffne die Seite noch mal.'; return; }
+    let spiel; try { spiel = await auf(p.d, key); } catch (e) { zeig('frage'); $('fehler').textContent = vonHand ? 'Der Key stimmt nicht. Schau noch mal genau hin.' : 'Dieser Key passt nicht mehr. Frag nach dem neuen.'; return; }
+    merk.setz(KEY, key); history.replaceState(history.state, '', '#' + schoen(key));
+    if (!alsApp && (apple || android) && !merk.hol('tatnacht-browser')) { await new Promise((weiter) => heim(weiter)); merk.setz('tatnacht-browser', '1'); }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    const kopf = ['theme-color', 'apple-mobile-web-app-title'].map((n) => document.querySelector(`meta[name=${n}]`).outerHTML).join('') + '<meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="symbol-180.png">';
+    spiel = spiel.replace('</head>', () => kopf + '</head>').replace(/<\/body>\s*(<\/html>)?\s*$/, () => wache(p.v) + '</body></html>');
+    document.open(); document.write(spiel); document.close();
+  }
+  function heim(weiter) {
+    $('schritte').innerHTML = (apple ? ['Tipp auf <b>Teilen</b>, das Kästchen mit dem Pfeil nach oben. Auf neueren iPhones liegt es hinter den drei Punkten.', 'Wähle <b>Zum Home-Bildschirm</b> und dann <b>Hinzufügen</b>.'] : ['Tipp oben auf die <b>drei Punkte</b>.', 'Wähle <b>Zum Startbildschirm hinzufügen</b>.']).concat('Öffne Tatnacht ab jetzt immer über das neue Symbol.').map((x) => `<li>${x}</li>`).join('');
+    if (!apple) $('wohin').textContent = 'Startbildschirm';
+    zeig('heim'); $('trotzdem').onclick = weiter;
+    $('einbauen').onclick = async () => { if (!einbau) return; einbau.prompt(); const w = await einbau.userChoice; einbau = null; $('einbauen').hidden = true; $('schritte').hidden = false; if (w.outcome === 'accepted') $('schritte').innerHTML = '<li>Fertig. Öffne Tatnacht ab jetzt über das neue Symbol.</li>'; };
+  }
+  $('frage').onsubmit = (e) => { e.preventDefault(); const k = putz($('key').value.split('#').pop()); if (k) los(k, true); };
+  if (navigator.serviceWorker) navigator.serviceWorker.register('sw.js').catch(() => {});
+  const k = putz(location.hash.slice(1)) || merk.hol(KEY); if (k) los(k); else zeig('frage');
+}
+</script>
+</body>
+</html>
