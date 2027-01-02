@@ -26,7 +26,7 @@ input:focus-visible,button:focus-visible{outline:3px solid #ffd98a;outline-offse
 <main>
   <img src="symbol-192.png" alt=""><h1>Tatnacht</h1>
   <p id="warten" role="status" style="text-align:center">Wird geladen …</p>
-  <form id="frage" hidden><p>Gib einmal den Key ein, den du bekommen hast.</p><input id="key" aria-label="Key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="abcd-efgh-…"><p id="fehler" role="alert"></p><button>Los geht’s</button></form>
+  <form id="frage" hidden><p id="warum">Füg hier den Link oder den Key ein, den du bekommen hast.</p><input id="key" aria-label="Key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Link oder Key"><p id="fehler" role="alert"></p><button>Los geht’s</button></form>
   <div id="heim" hidden><p>Leg dir Tatnacht zuerst auf den <span id="wohin">Home-Bildschirm</span>. Nur dort bleibt dein Spielstand sicher.</p><ol id="schritte"></ol><button id="einbauen" hidden>Installieren</button><button id="trotzdem" class="still">Hier im Browser spielen</button></div>
 </main>
 <script>
@@ -50,8 +50,8 @@ input:focus-visible,button:focus-visible{outline:3px solid #ffd98a;outline-offse
     return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(16, 28) }, k, b.slice(28)));
   }
   // Neueste Fassung, ohne Netz die zuletzt geladene
-  async function lade() {
-    const c = window.caches ? await caches.open(SPEICHER).catch(() => null) : null, alt = c && (await c.match('./spiel')), v0 = alt && alt.headers.get('x-fassung');
+  async function lade(frisch) {
+    const c = window.caches ? await caches.open(SPEICHER).catch(() => null) : null, alt = c && !frisch && (await c.match('./spiel')), v0 = alt && alt.headers.get('x-fassung');
     let v = null; try { v = (await (await mitFrist(fetch('stand.json', { cache: 'no-store' }), alt ? 3000 : 20000)).json()).v; } catch (e) { if (!alt) throw e; }
     if (v && v !== v0) try {
       const r = await mitFrist(fetch(`spiel-${v}.bin`), alt ? 15000 : 90000); if (!r.ok) throw new Error(r.status);
@@ -61,11 +61,23 @@ input:focus-visible,button:focus-visible{outline:3px solid #ffd98a;outline-offse
   }
   // Läuft im Spiel weiter: Auf der Startseite wird beim Zurückkommen nach einer neuen Fassung gesehen
   const wache = (v) => `<script>{let z=Date.now();document.addEventListener('visibilitychange',async()=>{if(document.hidden||Date.now()-z<6e5||document.getElementById('start').hidden||!document.getElementById('blatt').hidden)return;z=Date.now();try{const n=(await(await fetch('stand.json',{cache:'no-store'})).json()).v;if(n&&n!==${JSON.stringify(v)})location.reload()}catch(e){}})}<\/script>`;
-  async function los(key, vonHand) {
+  // Zweite Ablage für den Key, falls der erste Speicher ihn verliert
+  const ZWEIT = './key', ablage = async () => (window.caches ? caches.open('tatnacht-key').catch(() => null) : null);
+  const zweit = async () => { try { const r = await (await ablage()).match(ZWEIT); return r ? putz(await r.text()) : ''; } catch (e) { return ''; } };
+  const behalte = async (k) => { merk.setz(KEY, k); try { await (await ablage()).put(ZWEIT, new Response(k)); } catch (e) {} };
+  async function oeffne(daten, keys) { for (const k of keys) try { return { spiel: await auf(daten, k), key: k }; } catch (e) {} return null; }
+  function frag(fehler) {
+    zeig('frage'); $('fehler').textContent = fehler || '';
+    if (alsApp && !fehler) $('warum').innerHTML = 'Dieses Symbol kennt deinen Key nicht. Füg hier einmal den <b>Link</b> ein, den du bekommen hast.<br><br>Hast du bisher im Browser gespielt? Dann liegt dein Spielstand vermutlich noch dort.';
+  }
+  async function los(keys, vonHand) {
     zeig('warten');
     let p; try { p = await lade(); } catch (e) { $('warten').textContent = 'Das Spiel lädt gerade nicht. Prüf deine Verbindung und öffne die Seite noch mal.'; return; }
-    let spiel; try { spiel = await auf(p.d, key); } catch (e) { zeig('frage'); $('fehler').textContent = vonHand ? 'Der Key stimmt nicht. Schau noch mal genau hin.' : 'Dieser Key passt nicht mehr. Frag nach dem neuen.'; return; }
-    merk.setz(KEY, key); history.replaceState(history.state, '', '#' + schoen(key));
+    let o = await oeffne(p.d, keys);
+    // Geht kein Key, kann auch die gespeicherte Fassung beschädigt sein: einmal frisch laden
+    if (!o) try { p = await lade(true); o = await oeffne(p.d, keys); } catch (e) {}
+    if (!o) return frag(vonHand ? 'Der Key stimmt nicht. Schau noch mal genau hin.' : 'Dieser Key passt nicht mehr. Frag nach dem neuen.');
+    let { spiel, key } = o; await behalte(key); history.replaceState(history.state, '', '#' + schoen(key));
     if (!alsApp && (apple || android) && !merk.hol('tatnacht-browser')) { await new Promise((weiter) => heim(weiter)); merk.setz('tatnacht-browser', '1'); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     const kopf = ['theme-color', 'apple-mobile-web-app-title'].map((n) => document.querySelector(`meta[name=${n}]`).outerHTML).join('') + '<meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="symbol-180.png">';
@@ -78,9 +90,10 @@ input:focus-visible,button:focus-visible{outline:3px solid #ffd98a;outline-offse
     zeig('heim'); $('trotzdem').onclick = weiter;
     $('einbauen').onclick = async () => { if (!einbau) return; einbau.prompt(); const w = await einbau.userChoice; einbau = null; $('einbauen').hidden = true; $('schritte').hidden = false; if (w.outcome === 'accepted') $('schritte').innerHTML = '<li>Fertig. Öffne Tatnacht ab jetzt über das neue Symbol.</li>'; };
   }
-  $('frage').onsubmit = (e) => { e.preventDefault(); const k = putz($('key').value.split('#').pop()); if (k) los(k, true); };
+  $('frage').onsubmit = (e) => { e.preventDefault(); const t = $('key').value, m = /[a-z0-9]{4}(-[a-z0-9]{4}){4,}/i.exec(t), k = putz(m ? m[0] : t.split('#').pop()); if (k) los([k], true); };
   if (navigator.serviceWorker) navigator.serviceWorker.register('sw.js').catch(() => {});
-  const k = putz(location.hash.slice(1)) || merk.hol(KEY); if (k) los(k); else zeig('frage');
+  // Erst der Key aus dem Link, dann die gespeicherten: Ein kaputter Link sperrt niemanden aus
+  zweit().then((z) => { const k = [...new Set([putz(location.hash.slice(1)), merk.hol(KEY), z].filter(Boolean))]; if (k.length) los(k); else frag(); });
 }
 </script>
 </body>
